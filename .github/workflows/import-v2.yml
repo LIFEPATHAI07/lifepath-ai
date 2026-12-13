@@ -1,0 +1,82 @@
+
+name: Import LifePath AI V2
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - lifepath-ai-latest.zip
+      - .github/workflows/import-v2.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import-v2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: true
+
+      - name: Extract V2 source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -f lifepath-ai-latest.zip
+          mkdir -p /tmp/lifepath-v2
+
+          unzip -q lifepath-ai-latest.zip -d /tmp/lifepath-v2
+
+          SOURCE_DIR=""
+
+          while IFS= read -r package_file; do
+            candidate="$(dirname "$package_file")"
+
+            if [ -d "$candidate/app" ] &&
+               find "$candidate" -maxdepth 1 -type f \
+               \( -name 'next.config.js' -o \
+                  -name 'next.config.mjs' -o \
+                  -name 'next.config.ts' \) | grep -q .; then
+              SOURCE_DIR="$candidate"
+              break
+            fi
+          done < <(find /tmp/lifepath-v2 -name package.json -not -path '*/node_modules/*')
+
+          if [ -z "$SOURCE_DIR" ]; then
+            echo "Could not find the V2 Next.js project."
+            exit 1
+          fi
+
+          echo "Using source: $SOURCE_DIR"
+
+          rsync -a --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='lifepath-ai-latest.zip' \
+            --exclude='node_modules/' \
+            --exclude='.next/' \
+            "$SOURCE_DIR/" ./
+
+      - name: Commit V2 source
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Replace old LifePath AI with V2 source"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          else
+            echo "No changes to import."
+          fi
